@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand Cricket AR</title>
+<style>
+html,body{margin:0;height:100%;background:#0e3b2e;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+video{transform:scaleX(-1)}
+#score{position:fixed;top:0;left:0;right:0;padding:14px;background:#0e3b2ecc;font-size:22px;font-weight:700;text-align:center}
+#msg{position:fixed;left:0;right:0;top:22%;text-align:center;font-size:40px;font-weight:800;text-shadow:0 2px 8px #000;pointer-events:none}
+button{position:fixed;left:10%;right:10%;bottom:30px;padding:18px;font-size:20px;font-weight:700;border:0;border-radius:12px;background:#ffd23f;color:#17210f}
+</style>
+</head>
+<body>
+<video id="v" playsinline muted></video>
+<canvas id="c"></canvas>
+<div id="score">Prop the phone and step back 2 metres</div>
+<div id="msg"></div>
+<button id="go">Start over</button>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const v = $('v'), c = $('c'), g = c.getContext('2d'), go = $('go');
+const FLIGHT = 1800, WINDOW = 350, SWING = 1.3; // lower SWING = more sensitive
+let tracker, audio, hand = null, prev = null, lastFrame = -1;
+let ball = null, runs = 0, balls = 0, playing = false;
+
+function beep(f, d = .12) {
+  const o = audio.createOscillator(), a = audio.createGain();
+  o.frequency.value = f; a.gain.value = .3;
+  o.connect(a).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + d);
+}
+const say = t => $('msg').textContent = t;
+const board = () => $('score').textContent = `Runs ${runs}   Balls ${balls}/6`;
+
+async function setup() {
+  say('Loading…');
+  v.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});
+  await v.play();
+  const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+  const mp = await import(base + '/vision_bundle.mjs');
+  const files = await mp.FilesetResolver.forVisionTasks(base + '/wasm');
+  tracker = await mp.HandLandmarker.createFromOptions(files, {
+    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+    runningMode:'VIDEO', numHands:1
+  });
+}
+
+go.onclick = async () => {
+  audio ||= new AudioContext();
+  go.hidden = true;
+  try { if (!tracker) await setup(); }
+  catch (e) { say('Camera or loading failed'); go.textContent = 'Try again'; go.hidden = false; return; }
+  runs = balls = 0; playing = true; board();
+  nextBall();
+};
+
+function nextBall() {
+  say('Get ready'); beep(500);
+  setTimeout(() => {
+    say(''); beep(800);
+    ball = {start: performance.now(), x: .35 + Math.random() * .3};
+  }, 2000);
+}
+
+function finish(text, scored, out) {
+  ball = null; balls++; runs += scored; board(); say(text);
+  beep(out ? 150 : 1000, .4);
+  if (out || balls === 6) {
+    playing = false;
+    setTimeout(() => { say(`${out ? 'Out' : 'Over done'}: ${runs} runs`); go.textContent = 'Play again'; go.hidden = false; }, 1500);
+  } else setTimeout(nextBall, 1500);
+}
+
+function swing(power) {
+  if (!ball) return;
+  const off = performance.now() - ball.start - FLIGHT; // negative = early
+  if (off < -WINDOW * 2) return; // ignore movement long before the ball arrives
+  const err = Math.abs(off);
+  if (err > WINDOW) return finish(off < 0 ? 'Too early! Bowled' : 'Too late! Bowled', 0, true);
+  if (err < 110 && power > SWING * 1.8) finish('SIX!', 6);
+  else if (err < 170) finish('FOUR!', 4);
+  else if (err < 260) finish('2 runs', 2);
+  else finish('1 run', 1);
+}
+c.onpointerdown = () => swing(SWING * 1.5); // tap backup
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (c.width !== innerWidth || c.height !== innerHeight) { c.width = innerWidth; c.height = innerHeight; }
+  const W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+
+  if (tracker && v.currentTime !== lastFrame) {
+    lastFrame = v.currentTime;
+    const p = tracker.detectForVideo(v, now).landmarks[0]?.[9];
+    hand = p ? {x: 1 - p.x, y: p.y, t: now} : null;
+    if (hand && prev && now - prev.t < 200) {
+      const speed = Math.hypot(hand.x - prev.x, hand.y - prev.y) / ((now - prev.t) / 1000);
+      if (speed > SWING) swing(speed);
+    }
+    prev = hand;
+  }
+  if (hand) { // match the cropped video
+    const s = Math.max(W / v.videoWidth, H / v.videoHeight);
+    const x = (W - v.videoWidth * s) / 2 + hand.x * v.videoWidth * s;
+    const y = (H - v.videoHeight * s) / 2 + hand.y * v.videoHeight * s;
+    g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(x, y, 16, 0, 7); g.fill();
+  }
+  if (playing && ball) {
+    const k = (now - ball.start) / FLIGHT;
+    g.strokeStyle = '#fff'; g.lineWidth = 4;
+    g.beginPath(); g.arc(W / 2, H * .65, 55, 0, 7); g.stroke();
+    g.fillStyle = '#c62828';
+    g.beginPath();
+    g.arc(W * (ball.x + (.5 - ball.x) * k), H * (.25 + .4 * k), 8 + 47 * k, 0, 7);
+    g.fill();
+    if (now - ball.start > FLIGHT + WINDOW) finish('Missed! Bowled', 0, true);
+  }
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
