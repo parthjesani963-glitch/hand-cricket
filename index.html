@@ -3,125 +3,173 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hand Cricket AR</title>
+<title>Any Bat Cricket</title>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
 <style>
-html,body{margin:0;height:100%;background:#0e3b2e;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
-video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
-video{transform:scaleX(-1)}
-#score{position:fixed;top:0;left:0;right:0;padding:14px;background:#0e3b2ecc;font-size:22px;font-weight:700;text-align:center}
-#msg{position:fixed;left:0;right:0;top:22%;text-align:center;font-size:40px;font-weight:800;text-shadow:0 2px 8px #000;pointer-events:none}
-button{position:fixed;left:10%;right:10%;bottom:30px;padding:18px;font-size:20px;font-weight:700;border:0;border-radius:12px;background:#ffd23f;color:#17210f}
+html,body{margin:0;height:100%;overflow:hidden;background:#07152e;color:#fff;font-family:system-ui,sans-serif}
+#score{position:fixed;top:0;left:0;right:0;padding:10px;background:linear-gradient(90deg,#1b1464,#b31357);font-weight:800;text-align:center}
+#msg{position:fixed;left:4%;right:4%;top:13%;text-align:center;font-size:28px;font-weight:900;text-shadow:0 2px 8px #000}
+#cam{position:fixed;right:8px;top:52px;width:120px;border:3px solid #f44;border-radius:8px}
+#menu{position:fixed;left:8%;right:8%;bottom:20px;display:grid;gap:8px}
+button{padding:14px;font-size:17px;font-weight:800;border:0;border-radius:10px;background:#ffd23f;color:#111}
 </style>
 </head>
 <body>
-<video id="v" playsinline muted></video>
-<canvas id="c"></canvas>
-<div id="score">Prop the phone and step back 2 metres</div>
-<div id="msg"></div>
-<button id="go">Start over</button>
+<div id="score">ANY BAT CRICKET</div>
+<canvas id="cam" width="120" height="160"></canvas>
+<div id="msg">Pick a bright object as your bat</div>
+<div id="menu">
+<button data-m="chase">Chase 36 in 2 overs</button>
+<button data-m="blitz">Super over</button>
+<button data-m="practice">Practice</button>
+<button id="re">Change bat</button>
+</div>
+<video id="v" playsinline muted hidden></video>
+<script>
+const $=id=>document.getElementById(id), v=$('v'), cam=$('cam'), g=cam.getContext('2d',{willReadFrequently:true}), say=t=>$('msg').textContent=t;
+let audio, colour, ready=false, mode='chase', ball=null, hit=null, prev, lastV=-1, runs=0, wk=0, balls=0;
+const bat={x:-.45,y:.9,a:0,vx:0,vy:0,t:0};
 
-<script type="module">
-const $ = id => document.getElementById(id);
-const v = $('v'), c = $('c'), g = c.getContext('2d'), go = $('go');
-const FLIGHT = 1800, WINDOW = 350, SWING = 1.3; // lower SWING = more sensitive
-let tracker, audio, hand = null, prev = null, lastFrame = -1;
-let ball = null, runs = 0, balls = 0, playing = false;
+const R=new THREE.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,1.5)); R.setSize(innerWidth,innerHeight); document.body.prepend(R.domElement);
+const S=new THREE.Scene(); S.background=new THREE.Color('#07152e');
+const C=new THREE.PerspectiveCamera(62,innerWidth/innerHeight,.1,400);
+S.add(new THREE.HemisphereLight(0xffffff,0x224422,1.15));
+onresize=()=>{C.aspect=innerWidth/innerHeight;C.updateProjectionMatrix();R.setSize(innerWidth,innerHeight)};
+function add(geo,col,x=0,y=0,z=0,p=S){const m=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color:col}));m.position.set(x,y,z);p.add(m);return m}
+const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d), ballGeo=r=>new THREE.SphereGeometry(r,14,10);
+for(let i=10;i>0;i--)add(new THREE.CircleGeometry(i*6.5,48),i%2?'#2f9e44':'#268a39',0,-.03-i*.001,-9).rotation.x=-Math.PI/2;
+add(box(3,.02,22),'#d8b98a',0,-.02,-8);
+for(const z of[.2,-16.5])add(box(3,.01,.08),'#fff',0,0,z);
+add(new THREE.TorusGeometry(65,.3,8,80),'#fff',0,0,-9).rotation.x=Math.PI/2;
+for(let t=0;t<4;t++)add(new THREE.CylinderGeometry(69+t*4,69+t*4,3,48,1,true),'#28324f',0,1.5+t*3,-9).material.side=THREE.BackSide;
+const pts=[],cols=[];
+for(let i=0;i<5000;i++){const a=Math.random()*7,t=Math.random()*4|0,r=68.5+t*4,c=new THREE.Color().setHSL(Math.random(),.8,.65);pts.push(Math.sin(a)*r,t*3+1+Math.random()*2,-9+Math.cos(a)*r);cols.push(c.r,c.g,c.b)}
+const cg=new THREE.BufferGeometry();cg.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));cg.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));
+const crowd=new THREE.Points(cg,new THREE.PointsMaterial({size:.8,vertexColors:true}));S.add(crowd);
+for(const a of[.8,2.4,3.9,5.5]){const x=Math.sin(a)*82,z=-9+Math.cos(a)*82;add(box(.8,28,.8),'#aaa',x,14,z);add(box(9,4,1),'#fff',x,29,z).material.emissive.set('#fff')}
+for(const z of[.8,-18])for(const x of[-.11,0,.11])add(box(.04,.72,.04),'#ffd23f',x,.36,z);
+function player(x,z,col){const p=new THREE.Group();p.position.set(x,0,z);S.add(p);
+ add(box(.5,.7,.3),col,0,1.1,0,p);add(ballGeo(.2),'#c68642',0,1.66,0,p);
+ for(const s of[-.14,.14])add(box(.18,.75,.2),'#eee',s,.37,0,p);return p}
+const bowler=player(.6,-22,'#e8590c');
+const arm=new THREE.Group();arm.position.set(-.35,1.35,0);bowler.add(arm);add(box(.12,.7,.12),'#c68642',0,.35,0,arm);
+const field=[[-25,-30],[0,-52],[25,-30],[-48,-5],[48,-5],[-30,25],[30,25],[-12,-20],[13,-12]];
+field.forEach(f=>player(f[0],f[1],'#e8590c'));
+const batG=new THREE.Group();S.add(batG);
+add(box(.05,.28,.05),'#222',0,.3,0,batG);add(box(.14,.6,.06),'#e8c48a',0,-.14,0,batG);
+const bm=add(ballGeo(.08),'#fff');bm.material.emissive.set('#555');
 
-function beep(f, d = .12) {
-  const o = audio.createOscillator(), a = audio.createGain();
-  o.frequency.value = f; a.gain.value = .3;
-  o.connect(a).connect(audio.destination);
-  o.start(); o.stop(audio.currentTime + d);
+function tone(f,d){const o=audio.createOscillator(),n=audio.createGain();o.frequency.value=f;n.gain.setValueAtTime(.3,audio.currentTime);n.gain.exponentialRampToValueAtTime(.001,audio.currentTime+d);o.connect(n).connect(audio.destination);o.start();o.stop(audio.currentTime+d)}
+function cheer(){const b=audio.createBuffer(1,audio.sampleRate*1.8,audio.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.sin(Math.PI*i/d.length)*.15;const s=audio.createBufferSource(),f=audio.createBiquadFilter();f.frequency.value=1200;s.buffer=b;s.connect(f).connect(audio.destination);s.start()}
+const call=t=>{if(window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(t))}};
+
+function hsv(r,gr,b){const mx=Math.max(r,gr,b),d=mx-Math.min(r,gr,b);let h=0;if(d)h=mx===r?((gr-b)/d+6)%6:mx===gr?(b-r)/d+2:(r-gr)/d+4;return[h*60,mx?d/mx:0,mx/255]}
+function see(){
+ if(!v.videoWidth||v.currentTime===lastV)return;lastV=v.currentTime;
+ const W=120,H=Math.round(W*v.videoHeight/v.videoWidth);if(cam.height!==H)cam.height=H;
+ g.save();g.scale(-1,1);g.drawImage(v,-W,0,W,H);g.restore();
+ const d=g.getImageData(0,0,W,H).data, gray=new Uint8Array(W*H);
+ let n=0,sx=0,sy=0,xx=0,yy=0,xy=0;
+ for(let i=0;i<W*H;i++){
+  const j=i*4;gray[i]=(d[j]+d[j+1]*2+d[j+2])>>2;let m;
+  if(colour){const[h,s,l]=hsv(d[j],d[j+1],d[j+2]),dh=Math.abs(h-colour[0]);m=Math.min(dh,360-dh)<16&&s>colour[1]*.6&&l>.2}
+  else m=prev&&Math.abs(gray[i]-prev[i])>35;
+  if(m){const x=i%W,y=i/W|0;n++;sx+=x;sy+=y;xx+=x*x;yy+=y*y;xy+=x*y}
+ }
+ prev=gray;
+ const found=n>(colour?25:120);cam.style.borderColor=found?'#4c4':'#f44';
+ if(!found){bat.vx=bat.vy=0;return}
+ const cx=sx/n,cy=sy/n,a=xx/n-cx*cx,b=yy/n-cy*cy,c=xy/n-cx*cy;
+ g.fillStyle='#ffd23f';g.beginPath();g.arc(cx,cy,5,0,7);g.fill();
+ let th=.5*Math.atan2(2*c,a-b),ux=Math.cos(th),uy=Math.sin(th);if(uy<0){ux=-ux;uy=-uy}
+ const long=Math.hypot(a-b,2*c)>(a+b)*.4;
+ const x=(cx/W-.5)*2.6,y=Math.max(.2,Math.min(1.7,(1-cy/H)*2)),now=performance.now(),dt=(now-bat.t)/1000,ox=bat.x,oy=bat.y;
+ bat.x+=(x-bat.x)*.75;bat.y+=(y-bat.y)*.75;bat.a=long?Math.atan2(ux,uy):0;
+ bat.vx=dt<.3?(bat.x-ox)/dt:0;bat.vy=dt<.3?(bat.y-oy)/dt:0;bat.t=now;
 }
-const say = t => $('msg').textContent = t;
-const board = () => $('score').textContent = `Runs ${runs}   Balls ${balls}/6`;
-
-async function setup() {
-  say('Loading…');
-  v.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});
-  await v.play();
-  const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-  const mp = await import(base + '/vision_bundle.mjs');
-  const files = await mp.FilesetResolver.forVisionTasks(base + '/wasm');
-  tracker = await mp.HandLandmarker.createFromOptions(files, {
-    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
-    runningMode:'VIDEO', numHands:1
-  });
+function sample(){
+ const W=cam.width,H=cam.height;lastV=-1;colour=null;
+ g.save();g.scale(-1,1);g.drawImage(v,-W,0,W,H);g.restore();
+ const d=g.getImageData(W/2-8,H/2-8,16,16).data;let r=0,gr=0,b=0;
+ for(let i=0;i<d.length;i+=4){r+=d[i];gr+=d[i+1];b+=d[i+2]}
+ const c=hsv(r/256,gr/256,b/256);
+ if(c[1]>.35&&c[2]>.25){colour=c;return'Bat colour locked!'}
+ return'Dull colour: using motion tracking';
 }
-
-go.onclick = async () => {
-  audio ||= new AudioContext();
-  go.hidden = true;
-  try { if (!tracker) await setup(); }
-  catch (e) { say('Camera or loading failed'); go.textContent = 'Try again'; go.hidden = false; return; }
-  runs = balls = 0; playing = true; board();
-  nextBall();
-};
-
-function nextBall() {
-  say('Get ready'); beep(500);
-  setTimeout(() => {
-    say(''); beep(800);
-    ball = {start: performance.now(), x: .35 + Math.random() * .3};
-  }, 2000);
+async function start(m,change){
+ audio||=new AudioContext();audio.resume();
+ try{if(!v.srcObject){v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});await v.play()}}
+ catch(e){v.srcObject=null;return say('Please allow the camera')}
+ $('menu').style.display='none';if(m)mode=m;runs=wk=balls=0;hit=null;
+ if(!ready||change){
+  for(let i=6;i>0;i--){say(`Hold your object in the CENTRE of the camera box… ${i}`);await new Promise(r=>setTimeout(r,1000))}
+  say(sample());ready=true;tone(900,.2);await new Promise(r=>setTimeout(r,1800));
+ }
+ if(change){say('Bat ready');$('menu').style.display='grid';return}
+ board();next();
 }
-
-function finish(text, scored, out) {
-  ball = null; balls++; runs += scored; board(); say(text);
-  beep(out ? 150 : 1000, .4);
-  if (out || balls === 6) {
-    playing = false;
-    setTimeout(() => { say(`${out ? 'Out' : 'Over done'}: ${runs} runs`); go.textContent = 'Play again'; go.hidden = false; }, 1500);
-  } else setTimeout(nextBall, 1500);
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>start(b.dataset.m));
+$('re').onclick=()=>start(null,true);
+function board(){$('score').textContent=`${runs}/${wk}  (${balls/6|0}.${balls%6})`+(mode==='chase'?`  Need ${Math.max(0,36-runs)} off ${12-balls}`:'')}
+function next(){
+ hit=null;say('Get ready');
+ setTimeout(()=>{const T=850+Math.random()*700,yo=Math.random();
+  ball={T,h:yo<.15?.12:yo>.85?1.15:.55,x:(Math.random()-.5)*.3,turn:T>1300?(Math.random()-.5)*.6:0,start:performance.now()+900,px:0,py:2,pz:-17};
+  say(`${Math.round(150000/T)} km/h`);
+ },1500);
 }
-
-function swing(power) {
-  if (!ball) return;
-  const off = performance.now() - ball.start - FLIGHT; // negative = early
-  if (off < -WINDOW * 2) return; // ignore movement long before the ball arrives
-  const err = Math.abs(off);
-  if (err > WINDOW) return finish(off < 0 ? 'Too early! Bowled' : 'Too late! Bowled', 0, true);
-  if (err < 110 && power > SWING * 1.8) finish('SIX!', 6);
-  else if (err < 170) finish('FOUR!', 4);
-  else if (err < 260) finish('2 runs', 2);
-  else finish('1 run', 1);
+function result(text,r,out){
+ ball=null;balls++;runs+=r;if(out)wk++;board();say(text);call(text);
+ if(r>=4||out)cheer();
+ const over=mode==='chase'?runs>=36||balls===12||wk===3:mode==='blitz'?balls===6||wk===2:false;
+ setTimeout(()=>{if(!over)return next();hit=null;say(mode==='chase'?(runs>=36?'YOU WIN!':`Lost by ${35-runs} runs`):`Super over: ${runs} runs`);$('menu').style.display='grid'},3200);
 }
-c.onpointerdown = () => swing(SWING * 1.5); // tap backup
-
-function loop(now) {
-  requestAnimationFrame(loop);
-  if (c.width !== innerWidth || c.height !== innerHeight) { c.width = innerWidth; c.height = innerHeight; }
-  const W = c.width, H = c.height;
-  g.clearRect(0, 0, W, H);
-
-  if (tracker && v.currentTime !== lastFrame) {
-    lastFrame = v.currentTime;
-    const p = tracker.detectForVideo(v, now).landmarks[0]?.[9];
-    hand = p ? {x: 1 - p.x, y: p.y, t: now} : null;
-    if (hand && prev && now - prev.t < 200) {
-      const speed = Math.hypot(hand.x - prev.x, hand.y - prev.y) / ((now - prev.t) / 1000);
-      if (speed > SWING) swing(speed);
-    }
-    prev = hand;
+function strike(err){
+ const speed=Math.min(Math.hypot(bat.vx,bat.vy),6),q=1-Math.min(Math.abs(err)/280,.7);
+ const az=Math.max(-2,Math.min(2,bat.vx*.35+err/220)),up=Math.max(.05,Math.min(.75,.12+bat.vy*.16+(ball.py-.5)*.15));
+ const v0=7+speed*5.5*q, T=2*v0*Math.sin(up)/9.8, air=v0*Math.cos(up)*T, dist=up>.3?air:v0*v0/11;
+ const dx=Math.sin(az),dz=-Math.cos(az);
+ // nearest fielder to the landing spot, or to the path of a ground shot
+ const near=field.some(([fx,fz])=>{const along=up>.3?air:Math.max(0,Math.min(dist,fx*dx+fz*dz));return Math.hypot(fx-dx*along,fz-dz*along)<(up>.3?9:4)});
+ let r=0,out=false,t;
+ if(up>.3&&air>65){r=6;t='SIX!'}
+ else if(up>.3&&near&&dist>15){out=true;t='Caught out!'}
+ else if(dist>65&&!near){r=4;t='FOUR!'}
+ else{r=near?(dist>30?1:0):dist>40?3:dist>25?2:dist>10?1:0;t=r?`${r} run${r>1?'s':''}`:speed<1?'Blocked':'Fielded, no run'}
+ hit={t:performance.now(),x:ball.px,y:ball.py,vx:dx*v0*Math.cos(up),vy:v0*Math.sin(up),vz:dz*v0*Math.cos(up)};
+ tone(180,.2);result(t,r,out);
+}
+function loop(now){
+ requestAnimationFrame(loop);see();
+ batG.position.set(bat.x,bat.y,0);batG.rotation.z=bat.a;
+ crowd.position.y=hit?Math.abs(Math.sin(now/90))*.4:0;
+ let cx=0,cy=1.9,cz=3.2,lx=0,ly=.6,lz=-6;
+ bm.visible=!!(ball||hit);
+ if(ball){
+  const k=(now-ball.start)/ball.T,b=.66;
+  if(k<0){bowler.position.z=-18+k*5;bowler.position.y=Math.abs(Math.sin(now/90))*.15;bm.visible=false}
+  else{
+   arm.rotation.x=-k*10;
+   ball.pz=-17+17*k;ball.px=.4*Math.max(0,1-k/b)+ball.x*Math.min(1,k/b)+ball.turn*Math.max(0,k-b);
+   ball.py=k<b?2-1.92*(k/b)**2:.08+(ball.h-.08)*Math.sin((k-b)/(1-b)*Math.PI/2);
+   bm.position.set(ball.px,ball.py,ball.pz);
+   const err=(k-1)*ball.T;
+   if(Math.abs(err)<220){
+    const ux=Math.sin(bat.a),uy=-Math.cos(bat.a),rx=ball.px-bat.x,ry=ball.py-bat.y,s=Math.max(-.3,Math.min(.45,rx*ux+ry*uy));
+    if(Math.hypot(rx-ux*s,ry-uy*s)<.26)strike(err);
+   }
+   if(ball&&ball.pz>.8){const out=Math.abs(ball.px)<.15&&ball.py<.75;result(out?'Bowled!':'Missed',0,out)}
   }
-  if (hand) { // match the cropped video
-    const s = Math.max(W / v.videoWidth, H / v.videoHeight);
-    const x = (W - v.videoWidth * s) / 2 + hand.x * v.videoWidth * s;
-    const y = (H - v.videoHeight * s) / 2 + hand.y * v.videoHeight * s;
-    g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(x, y, 16, 0, 7); g.fill();
-  }
-  if (playing && ball) {
-    const k = (now - ball.start) / FLIGHT;
-    g.strokeStyle = '#fff'; g.lineWidth = 4;
-    g.beginPath(); g.arc(W / 2, H * .65, 55, 0, 7); g.stroke();
-    g.fillStyle = '#c62828';
-    g.beginPath();
-    g.arc(W * (ball.x + (.5 - ball.x) * k), H * (.25 + .4 * k), 8 + 47 * k, 0, 7);
-    g.fill();
-    if (now - ball.start > FLIGHT + WINDOW) finish('Missed! Bowled', 0, true);
-  }
+ }else if(hit){
+  const t=(now-hit.t)/1000*1.3,x=hit.x+hit.vx*t,y=Math.max(.1,hit.y+hit.vy*t-4.9*t*t),z=hit.vz*t;
+  if(Math.hypot(x,z+9)<70){bm.position.set(x,y,z)}
+  lx=bm.position.x;ly=bm.position.y;lz=bm.position.z;cx=lx*.5;cy=3+ly*.6;cz=lz*.5+7;
+ }
+ C.position.lerp(new THREE.Vector3(cx,cy,cz),.08);C.lookAt(lx,ly,lz);
+ R.render(S,C);
 }
-requestAnimationFrame(loop);
+C.position.set(0,1.9,3.2);requestAnimationFrame(loop);
 </script>
 </body>
 </html>
